@@ -1,0 +1,386 @@
+-- Emerson Hub v1.4 (Segura) - mantiene TP/MultiJump/Speed/Noclip y añade herramientas seguras:
+-- Aim Trainer (local), Value Tracker (inventario local), Timer Manual, Player List (distancias/visibilidad)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local humanoid = char:WaitForChild("Humanoid")
+local rootPart = char:WaitForChild("HumanoidRootPart")
+
+-- Estado original (no tocar)
+local savedPos = nil
+local multiJumpEnabled = false
+local jumps = 0
+local maxJumps = 3
+local speedBoostEnabled = false
+local noclipEnabled = false
+
+-- UI base (blanco, rectángulos plomo, borde rainbow)
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "EmersonHub_GUI_v1_4_safe"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = player:WaitForChild("PlayerGui")
+
+local Frame = Instance.new("Frame", ScreenGui)
+Frame.Size = UDim2.new(0, 260, 0, 320)
+Frame.Position = UDim2.new(0.35, 0, 0.22, 0)
+Frame.BackgroundColor3 = Color3.fromRGB(255,255,255)
+Frame.BorderSizePixel = 0
+local frameCorner = Instance.new("UICorner", Frame)
+frameCorner.CornerRadius = UDim.new(0,10)
+
+local Title = Instance.new("TextButton", Frame)
+Title.Size = UDim2.new(1,0,0,35)
+Title.Position = UDim2.new(0,0,0,0)
+Title.BackgroundTransparency = 1
+Title.Text = "⚙️ Emerson Hub — v1.4 (Safe)"
+Title.Font = Enum.Font.Gotham
+Title.TextScaled = true
+Title.TextColor3 = Color3.fromRGB(0,0,0)
+
+-- Minimizar por título (reduce a barra)
+local minimized = false
+Title.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    if minimized then
+        Frame:TweenSize(UDim2.new(0,60,0,35),"Out","Quad",0.22,true)
+        for _,c in pairs(Frame:GetChildren()) do
+            if c:IsA("Frame") and c.Name:match("^OptRect") then c.Visible = false end
+            if c:IsA("TextButton") and c ~= Title then c.Visible = false end
+        end
+    else
+        Frame:TweenSize(UDim2.new(0,260,0,320),"Out","Quad",0.22,true)
+        for _,c in pairs(Frame:GetChildren()) do
+            if c:IsA("Frame") and c.Name:match("^OptRect") then c.Visible = true end
+            if c:IsA("TextButton") and c ~= Title then c.Visible = true end
+        end
+    end
+end)
+
+-- Drag
+local dragging, dragStart, startPos
+Title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = Frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        Frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+-- Mensajes
+local function ShowMessage(txt, t)
+    t = t or 2.2
+    local msg = Instance.new("Frame", ScreenGui)
+    msg.Size = UDim2.new(0, 260, 0, 40)
+    msg.Position = UDim2.new(0.5, -130, 0.82, 0)
+    msg.BackgroundColor3 = Color3.fromRGB(0,0,0)
+    msg.BackgroundTransparency = 0.35
+    local c = Instance.new("UICorner", msg)
+    c.CornerRadius = UDim.new(0,8)
+    local lbl = Instance.new("TextLabel", msg)
+    lbl.Size = UDim2.new(1,-12,1,0)
+    lbl.Position = UDim2.new(0,6,0,0)
+    lbl.BackgroundTransparency = 1
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextScaled = true
+    lbl.TextColor3 = Color3.new(1,1,1)
+    lbl.Text = txt
+    TweenService:Create(msg, TweenInfo.new(0.35), {BackgroundTransparency = 0.5}):Play()
+    task.delay(t, function() if msg and msg.Parent then msg:Destroy() end end)
+end
+
+-- Rainbow ticker (shared color)
+local Rainbow = {cur = Color3.fromRGB(255,0,0)}
+task.spawn(function()
+    local h = 0
+    while true do
+        h = (h + 2) % 360
+        Rainbow.cur = Color3.fromHSV(h/360,1,1)
+        task.wait(0.04)
+    end
+end)
+
+-- Helper: crea rectángulo plomo + borde rainbow + botón
+local function CreateOption(y, name, cb)
+    local rect = Instance.new("Frame", Frame)
+    rect.Name = "OptRect_"..name:gsub("%s+","")
+    rect.Size = UDim2.new(1, -16, 0, 42)
+    rect.Position = UDim2.new(0,8,0,y)
+    rect.BackgroundColor3 = Color3.fromRGB(119,136,153) -- plomo (slategray)
+    rect.BorderSizePixel = 0
+    local rc = Instance.new("UICorner", rect); rc.CornerRadius = UDim.new(0,8)
+    local stroke = Instance.new("UIStroke", rect); stroke.Thickness = 2
+    -- boton transparente encima
+    local btn = Instance.new("TextButton", rect)
+    btn.Size = UDim2.new(1,-8,1,-8)
+    btn.Position = UDim2.new(0,4,0,4)
+    btn.BackgroundTransparency = 1
+    btn.Font = Enum.Font.Gotham
+    btn.TextScaled = true
+    btn.Text = name
+    btn.TextColor3 = Rainbow.cur
+    btn.MouseButton1Click:Connect(function() cb(btn) end)
+    -- updater rainbow
+    task.spawn(function()
+        while rect.Parent do
+            stroke.Color = Rainbow.cur
+            if btn and btn.Parent then btn.TextColor3 = Rainbow.cur end
+            task.wait(0.04)
+        end
+    end)
+    return rect, btn
+end
+
+-- === FUNCIONES ORIGINALES (NO TOCADAS) ===
+-- TP 1
+CreateOption(50, "Guardar TP 1", function() savedPos = rootPart.CFrame; ShowMessage("📍 TP 1 guardado") end)
+
+-- TP 2
+CreateOption(100, "Ir a TP 1", function()
+    if savedPos then
+        local ok = pcall(function() rootPart.CFrame = savedPos end)
+        if ok then ShowMessage("✅ Teletransportado a TP 1") else ShowMessage("❌ No se pudo teletransportar") end
+    else
+        ShowMessage("⚠️ No hay TP guardado")
+    end
+end)
+
+-- Multi Jump
+CreateOption(150, "Multi Jump", function() multiJumpEnabled = not multiJumpEnabled; ShowMessage(multiJumpEnabled and "🟢 Multi Jump activado" or "🔴 Multi Jump desactivado") end)
+
+-- Speed Boost
+CreateOption(200, "Speed Boost", function()
+    speedBoostEnabled = not speedBoostEnabled
+    humanoid.WalkSpeed = speedBoostEnabled and 48 or 16
+    ShowMessage(speedBoostEnabled and "🟢 Speed Boost activado" or "🔴 Speed Boost desactivado")
+end)
+
+-- Noclip
+CreateOption(250, "Noclip", function()
+    noclipEnabled = not noclipEnabled
+    ShowMessage(noclipEnabled and "🟢 Noclip activado" or "🔴 Noclip desactivado")
+end)
+
+-- === NUEVAS HERRAMIENTAS SEGURAS ===
+
+-- 1) Aim Trainer (local targets, count hits)
+local aimFolder = workspace:FindFirstChild("EmersonAimTrainer") or Instance.new("Folder", workspace)
+aimFolder.Name = "EmersonAimTrainer"
+local aimRunning = false
+local aimHits = 0
+local aimTargets = {}
+
+local function spawnAimTargets(n)
+    -- limpia antes
+    for _,v in pairs(aimFolder:GetChildren()) do v:Destroy() end
+    aimTargets = {}
+    for i=1,n do
+        local part = Instance.new("Part", aimFolder)
+        part.Size = Vector3.new(1.2,1.2,1.2)
+        part.Shape = Enum.PartType.Ball
+        part.Anchored = true
+        part.CanCollide = false
+        part.Material = Enum.Material.Neon
+        part.Name = "AimTarget"..i
+        part.Position = rootPart.Position + Vector3.new(math.random(-12,12), 3 + math.random(0,6), math.random(-12,12))
+        aimTargets[#aimTargets+1] = part
+        -- Billboard for label
+        local b = Instance.new("BillboardGui", part); b.Size = UDim2.new(0,60,0,20); b.AlwaysOnTop = true
+        local l = Instance.new("TextLabel", b); l.Size = UDim2.new(1,0,1,0); l.BackgroundTransparency = 1; l.Text = "Target"; l.Font = Enum.Font.Gotham; l.TextScaled=true
+    end
+end
+
+-- simple raycast hit detection on click
+local function aimClickHandler()
+    if not aimRunning then return end
+    local mouse = player:GetMouse()
+    local unit = mouse.Target
+    if unit and unit.Parent and unit:IsDescendantOf(aimFolder) then
+        aimHits = aimHits + 1
+        ShowMessage("🎯 Hit! Total: "..aimHits)
+        -- relocate that target
+        unit.Position = rootPart.Position + Vector3.new(math.random(-14,14), 3 + math.random(0,6), math.random(-14,14))
+    end
+end
+
+CreateOption(300, "Aimbot", function()
+    -- reemplazado por Aim Trainer seguro
+    aimRunning = not aimRunning
+    if aimRunning then
+        spawnAimTargets(5)
+        aimHits = 0
+        ShowMessage("🎯 Aim Trainer iniciado (targets locales).")
+        -- listen clicks
+        player:GetMouse().Button1Down:Connect(aimClickHandler)
+    else
+        for _,v in pairs(aimFolder:GetChildren()) do pcall(function() v:Destroy() end) end
+        ShowMessage("⏹️ Aim Trainer detenido")
+    end
+end)
+
+-- 2) Highest Value OP ESP -> Value Tracker (muestra item más valioso en tu Backpack/StarterGear)
+-- Busca objetos Tools que tengan NumberValue llamado "Value" o Attribute "Value"
+local function scanPlayerValue()
+    local bestName, bestVal = nil, -math.huge
+    local function checkContainer(cont)
+        for _,it in pairs(cont:GetChildren()) do
+            if it:IsA("Tool") then
+                local v = nil
+                local nv = it:FindFirstChild("Value")
+                if nv and typeof(nv.Value) == "number" then v = nv.Value end
+                if not v and it:GetAttribute("Value") and type(it:GetAttribute("Value")) == "number" then v = it:GetAttribute("Value") end
+                if v and v > bestVal then bestVal, bestName = v, it.Name end
+            end
+        end
+    end
+    checkContainer(player.Backpack)
+    if player:FindFirstChild("StarterGear") then checkContainer(player.StarterGear) end
+    return bestName, bestVal
+end
+
+CreateOption(350, "Highest Value OP ESP", function()
+    local name,val = scanPlayerValue()
+    if name then
+        ShowMessage("🏷️ Item más valioso: "..name.." (Value="..tostring(val)..")")
+    else
+        ShowMessage("⚠️ No se encontraron items con 'Value'. Puedes agregar NumberValue 'Value' a tus Tools.")
+    end
+end)
+
+-- 3) Timer Manual (añade timers manuales y los muestra)
+local timers = {}
+local timerGuiFolder = Instance.new("Folder", ScreenGui); timerGuiFolder.Name = "EmersonTimers"
+
+local function addTimer(name, seconds)
+    local t = {name=name, remaining=seconds}
+    table.insert(timers, t)
+    -- create small display
+    local f = Instance.new("Frame", timerGuiFolder); f.Size = UDim2.new(0,220,0,28)
+    local idx = #timers
+    f.Position = UDim2.new(0,10,0,10 + (idx-1)*34)
+    f.BackgroundTransparency = 0.15; f.BackgroundColor3 = Color3.fromRGB(0,0,0)
+    local tc = Instance.new("TextLabel", f); tc.Size = UDim2.new(1, -6, 1, 0); tc.Position = UDim2.new(0,3,0,0)
+    tc.BackgroundTransparency = 1; tc.Font = Enum.Font.Gotham; tc.TextScaled = true
+    tc.TextColor3 = Color3.fromRGB(255,255,255)
+    task.spawn(function()
+        while t.remaining > 0 and f.Parent do
+            tc.Text = t.name.." - "..math.floor(t.remaining).."s"
+            task.wait(1)
+            t.remaining = t.remaining - 1
+        end
+        if f.Parent then
+            tc.Text = t.name.." - listo"
+            task.delay(2, function() if f and f.Parent then f:Destroy() end end)
+        end
+    end)
+end
+
+CreateOption(400, "Timer ESP", function()
+    -- simple prompt: pide nombre y segundos via TextBox temporario
+    ShowMessage("⏱️ Abre prompt para crear timer (nombre y segundos).")
+    -- crear prompt rápido
+    local prompt = Instance.new("Frame", ScreenGui); prompt.Size = UDim2.new(0,300,0,120); prompt.Position = UDim2.new(0.5,-150,0.5,-60); prompt.BackgroundColor3 = Color3.fromRGB(240,240,240)
+    local pc = Instance.new("UICorner", prompt)
+    local nameBox = Instance.new("TextBox", prompt); nameBox.Size = UDim2.new(0.9,0,0,30); nameBox.Position = UDim2.new(0.05,0,0,10); nameBox.PlaceholderText = "Nombre del timer"
+    local secBox = Instance.new("TextBox", prompt); secBox.Size = UDim2.new(0.9,0,0,30); secBox.Position = UDim2.new(0.05,0,0,50); secBox.PlaceholderText = "Segundos (ej. 60)"
+    local ok = Instance.new("TextButton", prompt); ok.Size = UDim2.new(0.4,0,0,28); ok.Position = UDim2.new(0.05,0,0,86); ok.Text = "Crear"
+    local cancel = Instance.new("TextButton", prompt); cancel.Size = UDim2.new(0.4,0,0,28); cancel.Position = UDim2.new(0.55,0,0,86); cancel.Text = "Cancelar"
+    ok.MouseButton1Click:Connect(function()
+        local name = nameBox.Text ~= "" and nameBox.Text or "Timer"
+        local sec = tonumber(secBox.Text) or 10
+        addTimer(name, sec)
+        ShowMessage("⏱️ Timer '"..name.."' agregado: "..sec.."s")
+        prompt:Destroy()
+    end)
+    cancel.MouseButton1Click:Connect(function() prompt:Destroy() end)
+end)
+
+-- 4) Player ESP -> Player List (nombres + distancia + indicador de visibilidad (sin atravesar paredes))
+local playersListFrame = Instance.new("Frame", ScreenGui)
+playersListFrame.Size = UDim2.new(0,220,0,140)
+playersListFrame.Position = UDim2.new(0.02,0,0.6,0)
+playersListFrame.BackgroundTransparency = 0.3
+playersListFrame.BackgroundColor3 = Color3.fromRGB(0,0,0)
+local plCorner = Instance.new("UICorner", playersListFrame); plCorner.CornerRadius = UDim.new(0,6)
+
+local function updatePlayerList()
+    for _,c in pairs(playersListFrame:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end
+    local y = 6
+    for _,p in pairs(Players:GetPlayers()) do
+        if p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") and p.Character:FindFirstChildOfClass("Humanoid") then
+            local pos = p.Character.HumanoidRootPart.Position
+            local dist = math.floor((pos - rootPart.Position).Magnitude)
+            -- raycast from my head to their root to check visibility (basic)
+            local origin = rootPart.Position + Vector3.new(0,1.6,0)
+            local dir = (pos - origin).Unit * math.clamp((pos - origin).Magnitude, 1, 1000)
+            local ray = workspace:Raycast(origin, dir, {player.Character})
+            local visible = false
+            if ray and ray.Instance and ray.Instance:IsDescendantOf(p.Character) then visible = true end
+            local lbl = Instance.new("TextLabel", playersListFrame)
+            lbl.Size = UDim2.new(1,-8,0,20); lbl.Position = UDim2.new(0,4,0,y)
+            lbl.BackgroundTransparency = 1; lbl.Font = Enum.Font.Gotham; lbl.TextScaled = true
+            lbl.Text = p.Name.." - "..dist.."m "..(visible and "(visible)" or "(oculto)")
+            lbl.TextColor3 = visible and Color3.fromRGB(100,255,100) or Color3.fromRGB(200,200,200)
+            y = y + 22
+        end
+    end
+end
+
+CreateOption(450, "Player ESP", function()
+    ShowMessage("📋 Abriendo Player List (actualizable cada 2s)")
+    updatePlayerList()
+    -- actualizar cada 2 segundos mientras el frame existe
+    task.spawn(function()
+        while playersListFrame.Parent do
+            updatePlayerList()
+            task.wait(2)
+        end
+    end)
+end)
+
+-- === Reaplicar al respawnear ===
+player.CharacterAdded:Connect(function(ch)
+    char = ch
+    humanoid = ch:WaitForChild("Humanoid")
+    rootPart = ch:WaitForChild("HumanoidRootPart")
+    if speedBoostEnabled then
+        task.delay(0.1, function() pcall(function() humanoid.WalkSpeed = 48 end) end)
+    end
+end)
+
+-- MultiJump handling (sin cambios)
+UIS.JumpRequest:Connect(function()
+    if multiJumpEnabled and humanoid then
+        if humanoid.FloorMaterial == Enum.Material.Air and jumps < maxJumps then
+            humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+            jumps = jumps + 1
+        end
+    end
+end)
+humanoid.StateChanged:Connect(function(_, new) if new == Enum.HumanoidStateType.Landed then jumps = 0 end end)
+
+-- Noclip ligero (sólo partes centrales)
+RunService.Stepped:Connect(function()
+    if noclipEnabled and char then
+        for _, pn in pairs({"HumanoidRootPart","Torso","UpperTorso","LowerTorso"}) do
+            local p = char:FindFirstChild(pn)
+            if p and p:IsA("BasePart") then p.CanCollide = false end
+        end
+    end
+end)
+
+-- Fin del script
+ShowMessage("✅ Emerson Hub v1.4 (Safe) cargado")
